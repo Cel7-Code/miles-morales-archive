@@ -22,8 +22,13 @@ type YouTubePlayer = {
   getDuration: () => number;
   getIframe: () => HTMLIFrameElement;
   getPlayerState: () => number;
+  getVolume: () => number;
+  isMuted: () => boolean;
   loadVideoById: (videoId: string, startSeconds?: number) => void;
   cueVideoById: (videoId: string, startSeconds?: number) => void;
+  mute: () => void;
+  unMute: () => void;
+  setVolume: (volume: number) => void;
   pauseVideo: () => void;
   playVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
@@ -560,6 +565,8 @@ export default function SongsPage() {
   const [playerError, setPlayerError] = useState("");
   const [playbackPosition, setPlaybackPosition] = useState(0);
   const [playbackDuration, setPlaybackDuration] = useState(0);
+  const [isMuted, setIsMuted] = useState(false);
+  const [volume, setVolume] = useState(80);
   const visibleTracks = getTracksForFilter(filter);
   const tracksToShow = showAll ? visibleTracks : visibleTracks.slice(0, 10);
   const selectedLinks = searchLinks(selectedTrack);
@@ -741,6 +748,9 @@ export default function SongsPage() {
               playerRef.current = target;
               playerReadyRef.current = true;
               setIsPlayerReady(true);
+              const initialVolume = target.getVolume();
+              if (initialVolume > 0) setVolume(initialVolume);
+              setIsMuted(target.isMuted());
               target.getIframe().title = `YouTube player for ${selectedTrackRef.current.title}`;
 
               const currentTrack = selectedTrackRef.current;
@@ -841,6 +851,22 @@ export default function SongsPage() {
           : "off";
     loopModeRef.current = nextMode;
     setLoopMode(nextMode);
+  }
+
+  function toggleMute() {
+    const player = playerRef.current;
+    if (!player || !playerReadyRef.current) return;
+
+    if (player.isMuted()) {
+      const restoredVolume = volume || 80;
+      player.setVolume(restoredVolume);
+      player.unMute();
+      setVolume(restoredVolume);
+      setIsMuted(false);
+    } else {
+      player.mute();
+      setIsMuted(true);
+    }
   }
 
   function canMove(direction: 1 | -1) {
@@ -969,11 +995,9 @@ export default function SongsPage() {
                   </a>
                 </p>
               )}
-              {!playerError && (
+              {!playerError && !isPlayerReady && (
                 <p role="status" className="mt-2 text-[10px] text-[var(--muted)]">
-                  {isPlayerReady
-                    ? "Use the visible YouTube controls for playback and volume."
-                    : "Loading YouTube player…"}
+                  Loading YouTube player…
                 </p>
               )}
               <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -1032,6 +1056,49 @@ export default function SongsPage() {
                 >
                   Loop: {loopMode === "one" ? "One" : loopMode === "all" ? "All" : "Off"}
                 </button>
+                <div className="flex min-h-10 items-center gap-2 rounded-full border border-[var(--line)] px-3">
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    disabled={!isPlayerReady || !selectedTrack.youtubeVideoId}
+                    aria-label={isMuted ? "Unmute audio" : "Mute audio"}
+                    aria-pressed={isMuted}
+                    className={`spider-btn-glitch min-h-10 text-[10px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      isMuted
+                        ? "text-[var(--visualizer-accent)]"
+                        : "text-[var(--muted)] hover:text-[var(--visualizer-accent)]"
+                    }`}
+                  >
+                    {isMuted ? "Unmute" : "Mute"}
+                  </button>
+                  <label htmlFor="track-volume" className="sr-only">
+                    Playback volume
+                  </label>
+                  <input
+                    id="track-volume"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={volume}
+                    disabled={!isPlayerReady || !selectedTrack.youtubeVideoId}
+                    onChange={(event) => {
+                      const nextVolume = Number(event.currentTarget.value);
+                      setVolume(nextVolume);
+                      const player = playerRef.current;
+                      if (!player) return;
+                      if (nextVolume === 0) {
+                        player.mute();
+                        setIsMuted(true);
+                      } else {
+                        player.setVolume(nextVolume);
+                        player.unMute();
+                        setIsMuted(false);
+                      }
+                    }}
+                    className="w-20 cursor-pointer accent-[var(--visualizer-accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                  />
+                </div>
               </div>
               <div className="mt-3">
                 <label htmlFor="track-progress" className="sr-only">
