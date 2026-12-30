@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSpiderTheme } from "@/context/SpiderThemeContext";
 
 type Track = {
   id: string;
+  spotifyTrackId: string;
   title: string;
   artists: string;
   character: "miles" | "gwen";
@@ -14,9 +15,63 @@ type Track = {
   vibe: string;
 };
 
+type SpotifyPlaybackData = {
+  playingURI?: string;
+  isPaused?: boolean;
+  isBuffering?: boolean;
+  duration?: number;
+  position?: number;
+};
+
+type SpotifyEmbedController = {
+  addListener: (
+    event: "ready" | "playback_started" | "playback_update",
+    listener: (event: { data?: SpotifyPlaybackData }) => void,
+  ) => void;
+  destroy: () => void;
+  loadEntity: (uri: string) => void;
+  pause: () => void;
+  play: () => void;
+};
+
+type SpotifyIframeApi = {
+  createController: (
+    element: HTMLElement,
+    options: { uri: string; width: string; height: string },
+    callback: (controller: SpotifyEmbedController) => void,
+  ) => void;
+};
+
+declare global {
+  interface Window {
+    onSpotifyIframeApiReady?: (api: SpotifyIframeApi) => void;
+  }
+}
+
+let spotifyIframeApiPromise: Promise<SpotifyIframeApi> | null = null;
+
+function loadSpotifyIframeApi() {
+  if (!spotifyIframeApiPromise) {
+    spotifyIframeApiPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      window.onSpotifyIframeApiReady = resolve;
+      script.src = "https://open.spotify.com/embed/iframe-api/v1";
+      script.async = true;
+      script.onerror = () => {
+        spotifyIframeApiPromise = null;
+        reject(new Error("Spotify's player API could not be loaded."));
+      };
+      document.body.appendChild(script);
+    });
+  }
+
+  return spotifyIframeApiPromise;
+}
+
 const tracks: Track[] = [
   {
     id: "sunflower",
+    spotifyTrackId: "3KkXRkHbMCARz0aVfEt68P",
     title: "Sunflower",
     artists: "Post Malone & Swae Lee",
     character: "miles",
@@ -27,6 +82,7 @@ const tracks: Track[] = [
   },
   {
     id: "whats-up-danger",
+    spotifyTrackId: "5zsHmE2gO3RefVsPyw2e3T",
     title: "What's Up Danger",
     artists: "Blackway & Black Caviar",
     character: "miles",
@@ -37,6 +93,7 @@ const tracks: Track[] = [
   },
   {
     id: "am-i-dreaming",
+    spotifyTrackId: "6Ec5LeRzkisa5KJtwLfOoW",
     title: "Am I Dreaming",
     artists: "Metro Boomin, A$AP Rocky & Roisee",
     character: "miles",
@@ -47,6 +104,7 @@ const tracks: Track[] = [
   },
   {
     id: "annihilate",
+    spotifyTrackId: "39MK3d3fonIP8Mz9oHCTBB",
     title: "Annihilate",
     artists: "Metro Boomin, Swae Lee, Lil Wayne & Offset",
     character: "miles",
@@ -57,6 +115,7 @@ const tracks: Track[] = [
   },
   {
     id: "calling",
+    spotifyTrackId: "5rurggqwwudn9clMdcchxT",
     title: "Calling",
     artists: "Metro Boomin, Swae Lee, NAV & A Boogie wit da Hoodie",
     character: "miles",
@@ -67,6 +126,7 @@ const tracks: Track[] = [
   },
   {
     id: "elevate",
+    spotifyTrackId: "6kiauSlWtddVQx4JwJx51p",
     title: "Elevate",
     artists: "DJ Khalil",
     character: "miles",
@@ -77,6 +137,7 @@ const tracks: Track[] = [
   },
   {
     id: "self-love",
+    spotifyTrackId: "0AAMnNeIc6CdnfNU85GwCH",
     title: "Self Love",
     artists: "Metro Boomin & Coi Leray",
     character: "gwen",
@@ -87,6 +148,7 @@ const tracks: Track[] = [
   },
   {
     id: "hummingbird",
+    spotifyTrackId: "6HexNTb392JS071DoTGo0y",
     title: "Hummingbird",
     artists: "Metro Boomin & James Blake",
     character: "gwen",
@@ -97,6 +159,7 @@ const tracks: Track[] = [
   },
   {
     id: "gwens-theme",
+    spotifyTrackId: "52NljNc8iekEE6Gq7RZ43E",
     title: "Gwen's Theme / Start a Band",
     artists: "Daniel Pemberton",
     character: "gwen",
@@ -107,6 +170,7 @@ const tracks: Track[] = [
   },
   {
     id: "silk-and-cologne",
+    spotifyTrackId: "5Lv5L45PQmp5CTjs5PlQ6e",
     title: "Silk & Cologne",
     artists: "EI8HT & Offset",
     character: "gwen",
@@ -128,6 +192,14 @@ type SoundtrackFilter = (typeof filters)[number]["value"];
 
 const visualizerBars = [18, 30, 22, 38, 27, 16, 34, 24, 40, 20, 32, 18];
 
+function formatPlaybackTime(milliseconds: number) {
+  const totalSeconds = Math.floor(milliseconds / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+
+  return `${minutes}:${seconds}`;
+}
+
 function getTracksForFilter(filter: SoundtrackFilter) {
   if (filter === "all") return tracks;
   if (filter === "score") return tracks.filter((track) => track.category === "score");
@@ -148,8 +220,143 @@ export default function SongsPage() {
   const [filter, setFilter] = useState<(typeof filters)[number]["value"]>("all");
   const [selectedId, setSelectedId] = useState(tracks[0].id);
   const selectedTrack = tracks.find((track) => track.id === selectedId) ?? tracks[0];
+  const selectedTrackRef = useRef(selectedTrack);
+  useLayoutEffect(() => {
+    selectedTrackRef.current = selectedTrack;
+  }, [selectedTrack]);
+  const playerElementRef = useRef<HTMLDivElement>(null);
+  const controllerRef = useRef<SpotifyEmbedController | null>(null);
+  const pendingPlaybackRef = useRef<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPlayerReady, setIsPlayerReady] = useState(false);
+  const [playerError, setPlayerError] = useState("");
+  const [playbackPosition, setPlaybackPosition] = useState(0);
+  const [playbackDuration, setPlaybackDuration] = useState(0);
   const visibleTracks = getTracksForFilter(filter);
   const selectedLinks = searchLinks(selectedTrack);
+
+  useEffect(() => {
+    let disposed = false;
+    let controller: SpotifyEmbedController | null = null;
+
+    loadSpotifyIframeApi()
+      .then((api) => {
+        if (disposed || !playerElementRef.current) return;
+
+        const initialTrack = selectedTrackRef.current;
+        api.createController(
+          playerElementRef.current,
+          {
+            uri: `spotify:track:${initialTrack.spotifyTrackId}`,
+            width: "100%",
+            height: "152",
+          },
+          (embedController) => {
+            if (disposed) {
+              embedController.pause();
+              embedController.destroy();
+              return;
+            }
+
+            controller = embedController;
+            controllerRef.current = embedController;
+            const currentTrack = selectedTrackRef.current;
+            if (currentTrack.id !== initialTrack.id) {
+              embedController.loadEntity(
+                `spotify:track:${currentTrack.spotifyTrackId}`,
+              );
+            }
+            embedController.addListener("ready", () => {
+              setIsPlayerReady(true);
+              const pendingTrackId = pendingPlaybackRef.current;
+              if (pendingTrackId !== selectedTrackRef.current.id) return;
+              embedController.loadEntity(
+                `spotify:track:${selectedTrackRef.current.spotifyTrackId}`,
+              );
+              embedController.play();
+              pendingPlaybackRef.current = null;
+            });
+            embedController.addListener("playback_started", () => {
+              setIsPlaying(true);
+            });
+            embedController.addListener("playback_update", ({ data }) => {
+              if (!data) return;
+              if (typeof data.position === "number") {
+                setPlaybackPosition(data.position);
+              }
+              if (typeof data.duration === "number") {
+                setPlaybackDuration(data.duration);
+              }
+              if (typeof data.isPaused === "boolean") {
+                setIsPlaying(!data.isPaused && !data.isBuffering);
+              }
+              if (
+                typeof data.duration === "number" &&
+                typeof data.position === "number" &&
+                data.duration > 0 &&
+                data.position >= data.duration
+              ) {
+                setIsPlaying(false);
+              }
+            });
+          },
+        );
+      })
+      .catch((error: unknown) => {
+        if (disposed) return;
+        console.error("Spotify playback is unavailable.", error);
+        setPlayerError("Spotify's player could not load. Use the Spotify link to listen there.");
+      });
+
+    return () => {
+      disposed = true;
+      if (controller) {
+        controller.destroy();
+      }
+      controllerRef.current = null;
+    };
+  }, []);
+
+  function chooseTrack(track: Track, autoplay = true) {
+    const active = selectedTrackRef.current.id === track.id;
+    const controller = controllerRef.current;
+
+    setSelectedId(track.id);
+    if (!autoplay) {
+      pendingPlaybackRef.current = null;
+      if (isPlaying) controller?.pause();
+      controller?.loadEntity(`spotify:track:${track.spotifyTrackId}`);
+      setIsPlaying(false);
+      setPlaybackPosition(0);
+      setPlaybackDuration(0);
+      return;
+    }
+
+    if (active && isPlaying) {
+      pendingPlaybackRef.current = null;
+      controller?.pause();
+      setIsPlaying(false);
+      return;
+    }
+
+    pendingPlaybackRef.current = track.id;
+    setIsPlaying(false);
+    setPlaybackPosition(0);
+    setPlaybackDuration(0);
+    if (controller && isPlayerReady) {
+      if (!active) controller.loadEntity(`spotify:track:${track.spotifyTrackId}`);
+      controller.play();
+      pendingPlaybackRef.current = null;
+    }
+  }
+
+  function handleFilterChange(nextFilter: SoundtrackFilter) {
+    const nextTracks = getTracksForFilter(nextFilter);
+    setFilter(nextFilter);
+    if (!nextTracks.some((track) => track.id === selectedTrackRef.current.id)) {
+      chooseTrack(nextTracks[0], false);
+    }
+  }
 
   return (
     <main
@@ -166,18 +373,19 @@ export default function SongsPage() {
             Every world has a rhythm.
           </h1>
           <p className="mt-3 text-base leading-7 text-[var(--muted)] sm:text-lg">
-            A character-by-character listening guide with scene context and
-            official-platform search links. No lyrics or audio files are hosted here.
+            Play the soundtrack in the Spotify player below, with scene context and
+            official Spotify and YouTube links. Full-track access depends on Spotify.
           </p>
         </header>
 
         <section
           aria-labelledby="selected-track-heading"
-          className="track-visualizer mt-8 grid gap-5 overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-sm sm:p-7 lg:grid-cols-[1fr_auto] lg:items-center"
+          className="track-visualizer mt-8 grid gap-5 overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-sm sm:p-7 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
           data-track-character={selectedTrack.character}
           data-theme={isDark ? "dark" : "light"}
+          data-playing={isPlaying}
         >
-          <div>
+          <div className="min-w-0">
             <p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--visualizer-accent)]">
               Now selected // {selectedTrack.character === "miles" ? "Brooklyn beats" : "Earth-65 mix"}
             </p>
@@ -211,13 +419,57 @@ export default function SongsPage() {
                 Search YouTube <span aria-hidden="true">↗</span>
               </a>
             </div>
+            <div className="mt-5">
+              <div
+                ref={playerElementRef}
+                className="min-h-[152px] w-full overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--background)]"
+                aria-label={`Spotify player for ${selectedTrack.title}`}
+              />
+              {playerError ? (
+                <p role="status" className="mt-2 text-xs text-[var(--muted)]">
+                  {playerError}{" "}
+                  <a
+                    href={`https://open.spotify.com/track/${selectedTrack.spotifyTrackId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-bold text-[var(--visualizer-accent)] underline"
+                  >
+                    Open this track on Spotify
+                  </a>
+                </p>
+              ) : (
+                <p role="status" className="mt-2 text-[10px] text-[var(--muted)]">
+                  {isPlayerReady
+                    ? "Use Spotify's player controls; full tracks may require a Spotify account."
+                    : "Loading Spotify player…"}
+                </p>
+              )}
+              {playbackDuration > 0 && (
+                <div className="mt-2" aria-label="Playback progress">
+                  <div className="h-1 overflow-hidden rounded-full bg-[var(--line)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--visualizer-accent)] transition-[width]"
+                      style={{
+                        width: `${Math.min(100, (playbackPosition / playbackDuration) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="mt-1 flex justify-between font-mono text-[9px] text-[var(--muted)]">
+                    <span>{formatPlaybackTime(playbackPosition)}</span>
+                    <span>{formatPlaybackTime(playbackDuration)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
           <div className="flex h-24 items-end justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--background)] px-5 py-4 lg:min-w-56">
             {visualizerBars.map((height, index) => (
               <span
                 key={`${height}-${index}`}
                 aria-hidden="true"
-                className="visualizer-bar block w-2 rounded-full bg-[var(--visualizer-accent)]"
+                className={`visualizer-bar block w-2 rounded-full bg-[var(--visualizer-accent)] ${
+                  isPlaying ? "visualizer-bar--active" : ""
+                }`}
                 style={{
                   height: `${height}px`,
                   animationDelay: `${index * -0.11}s`,
@@ -232,13 +484,7 @@ export default function SongsPage() {
             <button
               key={option.value}
               type="button"
-              onClick={() => {
-                const nextTracks = getTracksForFilter(option.value);
-                setFilter(option.value);
-                if (!nextTracks.some((track) => track.id === selectedId)) {
-                  setSelectedId(nextTracks[0].id);
-                }
-              }}
+              onClick={() => handleFilterChange(option.value)}
               aria-pressed={filter === option.value}
               className={`spider-btn-glitch min-h-11 shrink-0 rounded-full border px-4 text-xs font-bold transition ${
                 filter === option.value
@@ -272,7 +518,7 @@ export default function SongsPage() {
                   <div className="min-w-0 flex-1">
                     <button
                       type="button"
-                      onClick={() => setSelectedId(track.id)}
+                      onClick={() => chooseTrack(track)}
                       aria-pressed={active}
                       className="spider-btn-glitch text-left text-sm font-black sm:text-base"
                     >
@@ -282,11 +528,14 @@ export default function SongsPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSelectedId(track.id)}
-                    aria-label={`Select ${track.title}`}
+                    onClick={() => chooseTrack(track)}
+                    aria-label={
+                      active && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`
+                    }
+                    aria-pressed={active && isPlaying}
                     className="spider-btn-glitch grid size-10 shrink-0 place-items-center rounded-full border border-[var(--line)] text-[var(--accent)]"
                   >
-                    {active ? "Ⅱ" : "▶"}
+                    {active && isPlaying ? "Ⅱ" : "▶"}
                   </button>
                 </div>
                 <p className="mt-3 text-xs leading-5 text-[var(--muted)]">{track.context}</p>

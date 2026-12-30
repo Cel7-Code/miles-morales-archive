@@ -461,8 +461,24 @@ a {
 }
 
 .visualizer-bar {
-  animation: visualizerEqualize 720ms ease-in-out infinite alternate;
+  transform: scaleY(0.28);
+  opacity: 0.58;
   transform-origin: bottom;
+  transition:
+    transform 280ms ease,
+    opacity 280ms ease;
+}
+
+.visualizer-bar--active {
+  animation: visualizerEqualize 720ms ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visualizer-bar--active {
+    animation: none;
+    transform: scaleY(0.72);
+    opacity: 1;
+  }
 }
 
 .spider-swing-overlay {
